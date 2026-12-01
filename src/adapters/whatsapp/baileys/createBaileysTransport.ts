@@ -1,6 +1,8 @@
 import fs from 'fs';
 import makeWASocket, {
   Browsers,
+  DEFAULT_CONNECTION_CONFIG,
+  fetchLatestWaWebVersion,
   makeCacheableSignalKeyStore,
   proto,
   useMultiFileAuthState,
@@ -17,9 +19,16 @@ import { createGroupMetadataCache } from './groupMetadata.js';
 import { decideReconnect } from './reconnectPolicy.js';
 import { sessionAgeFields, sessionLinkedAt } from './sessionAge.js';
 import type { SessionAgeFields } from './sessionAge.js';
+import { createWaWebVersionSource, formatWaWebVersion } from './waWebVersion.js';
 
 /** A socket stuck short of 'open' this long is wedged in a way the ladder cannot see. */
 const STALL_TIMEOUT_MS = 10 * 60_000;
+
+/**
+ * Every connect waits on the version lookup, so a slow web.whatsapp.com must
+ * not hold up a reconnect for long. A fallback version is usually fine.
+ */
+const VERSION_LOOKUP_TIMEOUT_MS = 5_000;
 
 export type BaileysTransport = {
   senderPort: MessageSenderPort;
@@ -74,6 +83,14 @@ export function createBaileysTransport(deps: BaileysTransportDeps): BaileysTrans
   // The current socket's credentials. Baileys updates this object in place, so
   // reading it at log time also sees a pairing that happened after connect.
   let creds: AuthenticationCreds | undefined;
+  // The WhatsApp Web version the current socket announced. It goes on the open
+  // and close lines because a 405 means WhatsApp refused this exact number.
+  let waVersion: string | undefined;
+
+  const currentWaWebVersion = createWaWebVersionSource(
+    () => fetchLatestWaWebVersion({ signal: AbortSignal.timeout(VERSION_LOOKUP_TIMEOUT_MS) }),
+    DEFAULT_CONNECTION_CONFIG.version
+  );
 
   function sessionAge(): SessionAgeFields {
     return sessionAgeFields(sessionLinkedAt(creds ?? {}), new Date());
@@ -118,6 +135,23 @@ export function createBaileysTransport(deps: BaileysTransportDeps): BaileysTrans
     creds = state.creds;
     awaitingScan = false;
 
+    const resolved = await currentWaWebVersion();
+    // The lookup can take seconds. A shutdown that started meanwhile must not
+    // get a new socket, or a deploy's old container could take the session
+    // back from the new one.
+    if (stopping) {
+      return;
+    }
+    waVersion = formatWaWebVersion(resolved.version);
+    if (resolved.source === 'live') {
+      debug({ waVersion }, 'using the live wa web version');
+    } else {
+      error(
+        { err: resolved.error, waVersion, source: resolved.source },
+        'could not look up the live wa web version, connecting with a fallback'
+      );
+    }
+
     const sock = makeWASocket({
       auth: {
         creds: state.creds,
@@ -125,6 +159,7 @@ export function createBaileysTransport(deps: BaileysTransportDeps): BaileysTrans
       },
       logger: waLogger,
       browser: Browsers.ubuntu('Chrome'),
+      version: resolved.version,
       // The bot only ever reads live traffic, and a history sync is the one
       // thing that would spike memory on a box sized for a WebSocket.
       syncFullHistory: false,
@@ -201,7 +236,7 @@ export function createBaileysTransport(deps: BaileysTransportDeps): BaileysTrans
       consecutiveFailures = 0;
       consecutiveRestartRequired = 0;
       clearTimeout(stallTimer);
-      log({ botId: socket?.user?.id, ...sessionAge() }, 'whatsapp socket open');
+      log({ botId: socket?.user?.id, waVersion, ...sessionAge() }, 'whatsapp socket open');
       deps.onReady();
       return;
     }
@@ -239,7 +274,13 @@ export function createBaileysTransport(deps: BaileysTransportDeps): BaileysTrans
     }
 
     log(
-      { statusCode, delayMs: decision.delayMs, reason: decision.reason, consecutiveFailures },
+      {
+        statusCode,
+        delayMs: decision.delayMs,
+        reason: decision.reason,
+        consecutiveFailures,
+        waVersion,
+      },
       'whatsapp socket closed, reconnecting'
     );
     armStallWatchdog();
