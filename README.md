@@ -483,6 +483,7 @@ pnpm format           # Format with Prettier
 - **Sholat reminders:** a 30s ticker reads the cached schedule (warming it on a miss, so a restart at any time of day recovers) and posts at each fardhu time to chats that opted in via `#sholat reminder on`. DMs are self-serve; in groups only those listed in `DIGEST_GROUP_IDS` may opt in.
 - **Digest/Quran scheduler:** runs only when `DIGEST_GROUP_IDS` is configured.
 - **Reconnects:** an ordinary disconnect is retried in-process on a bounded backoff. Only a logout, a restricted account, or a run of failures that exhausts the budget takes the process down for the platform to restart. Waiting for a QR scan is not a failure and spends none of that budget. While the socket is down both tickers stop, so a reminder is never claimed and dropped.
+- **Client version:** every connect asks web.whatsapp.com which WhatsApp Web version it is serving and announces that one at login, because WhatsApp refuses versions it considers too old with a `405`. If the lookup fails or takes over five seconds, the bot uses the last version that worked, then the one built into Baileys. See [Troubleshooting](#troubleshooting).
 - **Logout:** when WhatsApp ends the bot's link, the saved session is deleted and the process restarts at the QR screen. `/ready` answers `503` until someone scans the code. Digests and prayer reminders that fall in the gap are skipped; personal reminders wait and go out once the bot is back. See [Troubleshooting](#troubleshooting).
 - **Nightly restart:** the coarse backstop for a socket wedged in a way the reconnect ladder cannot see. The bot exits cleanly at 03:00 (user timezone) and the platform brings it back. It is scheduled even when the client is stuck at the QR screen. The deploy config must relaunch on clean exits — `railway.json` uses `restartPolicyType: ALWAYS`, docker-compose uses `unless-stopped`.
 - **Health endpoint:** the bot serves `GET /ready` on `PORT` — `200 READY` when the WhatsApp socket is open, `503 NOT_READY` otherwise. An external uptime monitor polls it every 5 minutes and emails on failure, so an outage surfaces in minutes rather than whenever someone notices. Monitor `/ready` specifically: any other path returns `200 OK` while the process is merely alive, which stays true when the socket is dead — the exact shape of the [2026-07-25 outage](docs/incidents/2026-07-25-whatsapp-logout-inject-crash.md).
@@ -508,7 +509,7 @@ Found a vulnerability? Please report it privately rather than in an issue. [SECU
 - Check the sender's WhatsApp **ID** is in `ALLOWED_WA_IDS` — not their phone number, see [Identity](#identity)
 - In groups, ensure message starts with `#` or bot is mentioned
 - Set `DEBUG=true` and inspect logs
-- If nobody gets a reply at all, check `GET /ready`. A `503` that does not clear usually means WhatsApp logged the bot out, which is the next entry
+- If nobody gets a reply at all, check `GET /ready`. A `503` that does not clear usually means WhatsApp logged the bot out or is refusing its version. Both have an entry below
 
 </details>
 
@@ -548,6 +549,28 @@ While it waits for a scan the bot stays up and keeps printing codes, logging `wa
 Open WhatsApp on that phone at least once a week. That rules out the 14-day logout. The other kind cannot be prevented, only noticed quickly, which is what a monitor on `/ready` is for.
 
 The time this cost nineteen hours: [2026-10-03 postmortem](docs/incidents/2026-10-03-whatsapp-device-removed.md).
+
+</details>
+
+<details>
+<summary><strong>WhatsApp refuses the bot's version (405)</strong></summary>
+
+At login the bot tells WhatsApp which version of WhatsApp Web it is, and WhatsApp turns away versions it considers too old. The bot looks up the current version on web.whatsapp.com every time it connects, so this should be rare.
+
+**How to tell**
+
+- Nobody gets a reply, and `GET /ready` answers `503 NOT_READY`.
+- The logs repeat `whatsapp socket closed, reconnecting` with `statusCode: 405`, and every few minutes `client disconnected — exiting for restart` with `budget exhausted (405)`.
+- No QR code appears, and restarting or redeploying changes nothing.
+- The close lines carry `waVersion`, the version WhatsApp refused.
+
+**What to do**
+
+1. Don't unlink the device. A 405 is about the bot's version, and the link is fine. Unlinking only adds a QR scan once the version problem is solved, and no QR code will appear until it is.
+2. Search the logs for `could not look up the live wa web version`. If it is there, the lookup failed and the bot connected with an older version. The error on that line says why. Each connect tries the lookup again.
+3. If the lookup worked and WhatsApp still refuses the version, the problem is upstream. Look for 405 reports in the [Baileys issues](https://github.com/WhiskeySockets/Baileys/issues), and update Baileys once a release fixes it.
+
+The time this cost four hours: [2026-12-01 postmortem](docs/incidents/2026-12-01-whatsapp-version-refused.md).
 
 </details>
 
@@ -597,6 +620,8 @@ Two things worth recording honestly. A long-running bug where the nightly Quran 
 Baileys is unofficial too, so the account-ban risk is unchanged. That was accepted rather than solved.
 
 Nor did the migration stop WhatsApp from logging the bot out. On [October 3](docs/incidents/2026-10-03-whatsapp-device-removed.md) it removed the linked device again. The process handled it the way the July fixes meant it to: it dropped the dead session, restarted and printed a QR code, and the monitor had the outage within three minutes. The bot was still down for nineteen and a half hours, because the last step is a person scanning that code. Closing that gap is the open problem.
+
+[December 1](docs/incidents/2026-12-01-whatsapp-version-refused.md) was a different kind of outage. WhatsApp stopped accepting the client version built into the Baileys release the bot runs, and refused every login for four hours. No restart could fix it, because every restart sent the same number. The bot now asks web.whatsapp.com for the current version each time it connects.
 
 ---
 
