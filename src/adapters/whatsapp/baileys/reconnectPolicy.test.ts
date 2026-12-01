@@ -99,6 +99,9 @@ describe('decideReconnect — transient codes', () => {
     ['connectionReplaced 440', DisconnectReason.connectionReplaced],
     ['badSession 500', DisconnectReason.badSession],
     ['unavailableService 503', DisconnectReason.unavailableService],
+    // No DisconnectReason for this one. It is what WhatsApp sends a client
+    // whose version it no longer accepts.
+    ['client version refused 405', 405],
     ['a plain Error with no status code', undefined],
   ];
 

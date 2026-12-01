@@ -96,6 +96,10 @@ export function decideReconnect(input: ReconnectInput): ReconnectDecision {
     // have two containers fighting over the session. 500 stays here too:
     // repeated visible restarts are a better signal to a human than a silent
     // auth wipe and a surprise QR.
+    //
+    // 405 is WhatsApp refusing the client version. It has no DisconnectReason
+    // of its own and it is worth a retry, because every connect looks the
+    // version up again.
     default:
       if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
         return { action: 'exit', wipeAuth: false, reason: `budget exhausted (${statusCode})` };
