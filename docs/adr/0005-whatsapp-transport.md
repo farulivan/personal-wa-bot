@@ -64,6 +64,12 @@ The wipe deletes the only record of how old the session was, so the line that an
 
 Two causes are known, and neither is in the code. WhatsApp logs out every linked device once the phone that owns the account has gone 14 days without WhatsApp being used on it, which applies to its own clients too and is avoided by opening WhatsApp on that phone regularly. WhatsApp can also end a link on its own without giving a reason, which cannot be avoided, only noticed quickly. It happened on 2026-10-03 ([postmortem](../incidents/2026-10-03-whatsapp-device-removed.md)). The steps for linking again are in the [README](../../README.md#troubleshooting).
 
+**When WhatsApp refuses the client version.** At login Baileys announces a WhatsApp Web version, and WhatsApp answers one it considers too old with `<failure reason="405">`. Baileys' default is a number fixed into each release, and on 2026-12-01 WhatsApp stopped accepting the one in rc14 ([postmortem](../incidents/2026-12-01-whatsapp-version-refused.md)). So the transport does not use the default. Every connect asks web.whatsapp.com which revision it is serving (`fetchLatestWaWebVersion`, with a five-second timeout) and announces that. A failed lookup falls back to the last revision that worked, then to the bundled one. The version goes on the open and close log lines as `waVersion`.
+
+The reconnect policy keeps 405 as a transient failure. That is only right because every retry looks the version up again: with a fixed version, retrying a 405 can never work. A 405 is about the client, not the link, so it is never a reason to unlink the device.
+
+When Baileys ships a lookup of its own, check it before dropping ours. The one proposed in [Baileys #2942](https://github.com/WhiskeySockets/Baileys/pull/2942) only runs for sockets that leave `version` unset.
+
 **On rollback.** Scanning the Baileys QR linked a *new* device rather than unlinking the whatsapp-web.js one, so during the migration a rollback cost nothing: the old session was still on the volume and still valid. That property expired on 2026-08-16, when `<volume>/session` and `<volume>/session.bak` were deleted — which is expected and fine, since it existed to de-risk a cutover that is over. A rollback now costs a QR re-scan.
 
 Since the migration merged to `main` on 2026-08-15, rolling back means reverting the merge or redeploying an older image, and it costs a QR re-scan. There is still no data migration in either direction.
