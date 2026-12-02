@@ -38,3 +38,13 @@ verifyDepsBeforeRun: install
 # libvips binaries, plus better-sqlite3 from drizzle's sqlite driver. Baileys loads
 # sharp as import('sharp').catch(...), so it copes with it being absent.
 autoInstallPeers: false
+
+# Testcontainers' archiver 7 uses archiver-utils, which asks for glob 10, which
+# brings minimatch 9. Neither line gets security fixes any more, and each new
+# advisory against them failed the daily scan until someone wrote another ignore.
+# archiver-utils only uses glob for a glob.sync in file.js that archiver never
+# calls. glob 14 still ships a require() build, so the module loads as before.
+# Remove this when Testcontainers moves off archiver 7: see
+# testcontainers/testcontainers-node#1641.
+overrides:
+  archiver-utils>glob: ^14.0.3
