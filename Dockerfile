@@ -1,6 +1,6 @@
 # Node 24 is the LTS line CI already tests on. The digest makes every build use
 # the exact same image; Dependabot moves it when the tag is rebuilt with fixes.
-FROM node:24-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS base
+FROM node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS base
 
 FROM base AS pnpm-base
 WORKDIR /app
