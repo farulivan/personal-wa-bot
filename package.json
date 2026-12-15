@@ -34,7 +34,7 @@
     "node": ">=24"
   },
   "dependencies": {
-    "@whiskeysockets/baileys": "7.0.0-rc14",
+    "@whiskeysockets/baileys": "7.1.1",
     "drizzle-orm": "^0.45.4",
     "pino": "^10.4.0",
     "postgres": "^4.2.0",
